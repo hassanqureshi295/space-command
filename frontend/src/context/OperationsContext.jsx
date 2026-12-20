@@ -24,6 +24,13 @@ import {
   deleteMission,
 } from "../services/missionService";
 
+import {
+  getLaunches,
+  createLaunch,
+  updateLaunch,
+  deleteLaunch,
+} from "../services/launchService";
+
 const OperationsContext = createContext(null);
 
 /*
@@ -389,40 +396,10 @@ function blockReason(state, collection, id) {
     return hits;
   }
 
+  // Launches are checked by the database (the launch and its outcome
+  // details are removed together in one transaction).
   if (collection === "launches") {
-    const hits = [];
-
-    if (
-      state.successfulLaunches.some(
-        (row) =>
-          row.MissionID === id.MissionID &&
-          row.Launch_No === id.Launch_No
-      )
-    ) {
-      hits.push("successful launch details");
-    }
-
-    if (
-      state.failedLaunches.some(
-        (row) =>
-          row.MissionID === id.MissionID &&
-          row.Launch_No === id.Launch_No
-      )
-    ) {
-      hits.push("failed launch details");
-    }
-
-    if (
-      state.delayedLaunches.some(
-        (row) =>
-          row.MissionID === id.MissionID &&
-          row.Launch_No === id.Launch_No
-      )
-    ) {
-      hits.push("delayed launch details");
-    }
-
-    return hits;
+    return [];
   }
 
   if (collection === "privateCompanies") {
@@ -459,12 +436,17 @@ function blockReason(state, collection, id) {
 */
 
 export function OperationsProvider({ children }) {
-  // Agencies and missions come from the database, so they start empty
-  // instead of showing dummy rows if the API is unreachable.
+  // Agencies, missions and launches come from the database, so they
+  // start empty instead of showing dummy rows if the API is unreachable.
   const [state, dispatch] = useReducer(
     reducer,
     initialState,
-    (initial) => ({ ...initial, agencies: [], missions: [] })
+    (initial) => ({
+      ...initial,
+      agencies: [],
+      missions: [],
+      launches: [],
+    })
   );
 
   const [toasts, setToasts] = useState([]);
@@ -514,6 +496,7 @@ export function OperationsProvider({ children }) {
     const results = await Promise.allSettled([
       getAgencies(),
       getMissions(),
+      getLaunches(),
     ]);
 
     // A newer request (or an unmount) made this one outdated.
@@ -534,6 +517,13 @@ export function OperationsProvider({ children }) {
     } else {
       errors.missions =
         results[1].reason?.message || "Unable to load missions.";
+    }
+
+    if (results[2].status === "fulfilled") {
+      data.launches = results[2].value;
+    } else {
+      errors.launches =
+        results[2].reason?.message || "Unable to load launches.";
     }
 
     dispatch({ type: "hydrate", data });
@@ -579,10 +569,11 @@ export function OperationsProvider({ children }) {
           );
         }
 
-        // Missions get their ID from the database, so the client never
+        // Missions and launches get their numbers from the database
+        // (a launch number may be left blank), so the client never
         // guesses one (a guess can clash with rows it has not loaded).
         const preparedRow =
-          isEdit || collection === "missions"
+          isEdit || collection === "missions" || collection === "launches"
             ? row
             : prepareRow(state, collection, row);
 
@@ -608,6 +599,17 @@ export function OperationsProvider({ children }) {
             : await createMission(preparedRow);
         }
 
+        // Launches: Oracle API (launch + outcome details together).
+        else if (collection === "launches") {
+          savedRow = isEdit
+            ? await updateLaunch(
+              preparedRow.MissionID,
+              preparedRow.Launch_No,
+              preparedRow
+            )
+            : await createLaunch(preparedRow);
+        }
+
         // Update local state only after API success.
         dispatch({
           type: isEdit ? "update" : "insert",
@@ -619,7 +621,8 @@ export function OperationsProvider({ children }) {
 
         notify("success", message);
 
-        return true;
+        // The saved row (always truthy) so callers can select it.
+        return savedRow;
       } catch (error) {
         notify(
           "error",
@@ -667,6 +670,11 @@ export function OperationsProvider({ children }) {
         // Missions: Oracle API.
         else if (collection === "missions") {
           await deleteMission(id);
+        }
+
+        // Launches: Oracle API (id = { MissionID, Launch_No }).
+        else if (collection === "launches") {
+          await deleteLaunch(id.MissionID, id.Launch_No);
         }
 
         const message = `${label} deleted.`;

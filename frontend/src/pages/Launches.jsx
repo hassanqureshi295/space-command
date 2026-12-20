@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
-import { useSearchParams } from "react-router-dom";
-import { Pencil, Plus } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
+import { Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
 
 import PageHeader from "../components/common/PageHeader";
 import SearchBar from "../components/common/SearchBar";
@@ -13,18 +13,13 @@ import StatusBadge from "../components/common/StatusBadge";
 import EmptyState from "../components/common/EmptyState";
 import LoadingState from "../components/common/LoadingState";
 import Pagination from "../components/common/Pagination";
+import ConfirmationDialog from "../components/common/ConfirmationDialog";
 
 import { useOperations } from "../context/OperationsContext";
-import useInitialLoad from "../hooks/useInitialLoad";
+import { getLaunchOptions } from "../services/launchService";
+import { LAUNCH_RESULTS } from "../data/constants";
 
-import {
-  formatDate,
-  formatTime,
-  labelOf,
-  paginate,
-} from "../utils/format";
-
-const RESULTS = ["Success", "Failure", "Delayed"];
+import { formatDate, formatTime, paginate } from "../utils/format";
 
 const EMPTY = {
   MissionID: "",
@@ -42,40 +37,85 @@ const EMPTY = {
 
 const PAGE_SIZE = 6;
 
-const SUBTYPE_COLLECTIONS = {
-  Success: "successfulLaunches",
-  Failure: "failedLaunches",
-  Delayed: "delayedLaunches",
-};
+/*
+|--------------------------------------------------------------------------
+| Helpers
+|--------------------------------------------------------------------------
+| The database stores the launch time as text such as "17:55 UTC",
+| while <input type="time"> works with "17:55".
+*/
 
 function launchKey(launch) {
   return `${launch.MissionID}-${launch.Launch_No}`;
 }
 
-export default function Launches() {
-  const loading = useInitialLoad();
+function timeToInput(value) {
+  const match = /^(\d{1,2}):(\d{2})/.exec(String(value || ""));
 
+  return match ? `${match[1].padStart(2, "0")}:${match[2]}` : "";
+}
+
+function timeToDb(value) {
+  return `${value} UTC`;
+}
+
+function textareaClass(error) {
+  return `w-full rounded-lg border bg-white px-3 py-2 text-sm text-slate-800 outline-none focus:border-blue-500 ${error ? "border-rose-300" : "border-slate-200"
+    }`;
+}
+
+export default function Launches() {
   const {
     launches,
     missions,
-    rockets,
-    sites,
-    successfulLaunches,
-    failedLaunches,
-    delayedLaunches,
+    loading,
+    loadErrors,
+    reload,
     saveRecord,
     removeRecord,
   } = useOperations();
 
   const [params] = useSearchParams();
 
+  const [options, setOptions] = useState({ rockets: [], sites: [] });
+  const [optionsError, setOptionsError] = useState(null);
+
   const [search, setSearch] = useState(params.get("q") || "");
   const [result, setResult] = useState("all");
+  const [missionFilter, setMissionFilter] = useState("all");
   const [page, setPage] = useState(1);
   const [selectedKey, setSelectedKey] = useState(null);
   const [form, setForm] = useState(null);
   const [errors, setErrors] = useState({});
+  const [pendingDelete, setPendingDelete] = useState(null);
+  const [isSaving, setIsSaving] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
 
+  const loadError = loadErrors?.launches || loadErrors?.missions;
+
+  // Rockets and launch sites for the form dropdowns.
+  const loadOptions = useCallback(async () => {
+    try {
+      const data = await getLaunchOptions();
+
+      setOptions({
+        rockets: data.rockets || [],
+        sites: data.sites || [],
+      });
+
+      setOptionsError(null);
+    } catch (error) {
+      setOptionsError(
+        error.message || "Unable to load rockets and launch sites."
+      );
+    }
+  }, []);
+
+  useEffect(() => {
+    loadOptions();
+  }, [loadOptions]);
+
+  // Opened from the header search (?q=...).
   useEffect(() => {
     const query = params.get("q");
 
@@ -85,69 +125,61 @@ export default function Launches() {
     }
   }, [params]);
 
+  // Add readable names (live lookups first, database names as fallback).
   const decorated = useMemo(
     () =>
       launches.map((launch) => ({
         ...launch,
-        mission: labelOf(
-          missions,
-          "MissionID",
-          launch.MissionID,
-          "Mission_Name"
-        ),
-        rocket: labelOf(
-          rockets,
-          "RocketID",
-          launch.RocketID,
-          "Rocket_Name"
-        ),
-        site: labelOf(
-          sites,
-          "SiteID",
-          launch.SiteID,
-          "Site_Name"
-        ),
+        mission:
+          missions.find((item) => item.MissionID === launch.MissionID)
+            ?.Mission_Name ||
+          launch.Mission_Name ||
+          "—",
+        rocket:
+          options.rockets.find((item) => item.RocketID === launch.RocketID)
+            ?.Rocket_Name ||
+          launch.Rocket_Name ||
+          "—",
+        site:
+          options.sites.find((item) => item.SiteID === launch.SiteID)
+            ?.Site_Name ||
+          launch.Site_Name ||
+          "—",
       })),
-    [launches, missions, rockets, sites]
+    [launches, missions, options]
   );
 
   const filtered = useMemo(() => {
     const query = search.trim().toLowerCase();
 
+    const sortValue = (launch) =>
+      `${String(launch.Launch_Date || "").slice(0, 10)}T${timeToInput(launch.Launch_Time) || "00:00"
+      }`;
+
     return [...decorated]
-      .sort((a, b) => {
-        const dateA = new Date(
-          `${a.Launch_Date || ""}T${a.Launch_Time || "00:00"}`
-        ).getTime();
-
-        const dateB = new Date(
-          `${b.Launch_Date || ""}T${b.Launch_Time || "00:00"}`
-        ).getTime();
-
-        return (
-          (Number.isNaN(dateA) ? 0 : dateA) -
-          (Number.isNaN(dateB) ? 0 : dateB)
-        );
-      })
+      .sort((a, b) => sortValue(b).localeCompare(sortValue(a)))
       .filter((launch) => {
         const searchableText = [
           launch.mission,
           launch.rocket,
           launch.site,
-          launch.MissionID,
-          launch.Launch_No,
+          launch.Orbit_Achieved,
+          launch.Failure_Cause,
+          launch.Delay_Reason,
+          `launch ${launch.Launch_No}`,
         ]
           .filter(Boolean)
           .join(" ")
           .toLowerCase();
 
-        const matchesQuery = searchableText.includes(query);
-        const matchesResult =
-          result === "all" || launch.Result === result;
-
-        return matchesQuery && matchesResult;
+        return (
+          searchableText.includes(query) &&
+          (result === "all" || launch.Result === result) &&
+          (missionFilter === "all" ||
+            String(launch.MissionID) === missionFilter)
+        );
       });
-  }, [decorated, search, result]);
+  }, [decorated, search, result, missionFilter]);
 
   const paged = paginate(filtered, page, PAGE_SIZE);
 
@@ -156,46 +188,41 @@ export default function Launches() {
     paged.slice[0] ||
     null;
 
+  /*
+  |--------------------------------------------------------------------------
+  | Form
+  |--------------------------------------------------------------------------
+  */
+
   const openForm = (launch) => {
     setErrors({});
 
     if (!launch) {
-      setForm({ ...EMPTY });
+      setForm({ ...EMPTY, isEdit: false });
       return;
     }
 
-    const key = {
-      MissionID: launch.MissionID,
-      Launch_No: launch.Launch_No,
-    };
-
-    const subtypeCollection = SUBTYPE_COLLECTIONS[launch.Result];
-
-    const subtypeRows = {
-      successfulLaunches,
-      failedLaunches,
-      delayedLaunches,
-    };
-
-    const subtype = subtypeRows[subtypeCollection]?.find(
-      (item) =>
-        item.MissionID === key.MissionID &&
-        item.Launch_No === key.Launch_No
-    );
-
     setForm({
       ...EMPTY,
-      ...launch,
-      ...subtype,
+      isEdit: true,
+      originalResult: launch.Result,
+      originalTime: launch.Launch_Time,
       MissionID: String(launch.MissionID),
       Launch_No: String(launch.Launch_No),
       RocketID: String(launch.RocketID),
       SiteID: String(launch.SiteID),
       Launch_Date: String(launch.Launch_Date || "").slice(0, 10),
-      Rescheduled_Date: String(
-        subtype?.Rescheduled_Date || ""
-      ).slice(0, 10),
+      Launch_Time: timeToInput(launch.Launch_Time),
+      Result: launch.Result,
+      Orbit_Achieved: launch.Orbit_Achieved || "",
+      Failure_Cause: launch.Failure_Cause || "",
+      Delay_Reason: launch.Delay_Reason || "",
+      Rescheduled_Date: String(launch.Rescheduled_Date || "").slice(0, 10),
     });
+  };
+
+  const closeForm = () => {
+    if (!isSaving) setForm(null);
   };
 
   const onChange = (key, value) => {
@@ -217,8 +244,12 @@ export default function Launches() {
       nextErrors.MissionID = "Select a mission.";
     }
 
-    if (!form.Launch_No || Number(form.Launch_No) <= 0) {
-      nextErrors.Launch_No = "Enter a valid launch number.";
+    if (
+      form.Launch_No !== "" &&
+      (!Number.isInteger(Number(form.Launch_No)) ||
+        Number(form.Launch_No) <= 0)
+    ) {
+      nextErrors.Launch_No = "Enter a whole number above 0, or leave blank.";
     }
 
     if (!form.RocketID) {
@@ -241,32 +272,28 @@ export default function Launches() {
       nextErrors.Result = "Select a result.";
     }
 
-    if (
-      form.Result === "Success" &&
-      !form.Orbit_Achieved.trim()
-    ) {
+    if (form.Result === "Success" && !form.Orbit_Achieved.trim()) {
       nextErrors.Orbit_Achieved = "Orbit achieved is required.";
     }
 
-    if (
-      form.Result === "Failure" &&
-      !form.Failure_Cause.trim()
-    ) {
+    if (form.Result === "Failure" && !form.Failure_Cause.trim()) {
       nextErrors.Failure_Cause = "Failure cause is required.";
     }
 
-    if (
-      form.Result === "Delayed" &&
-      !form.Delay_Reason.trim()
-    ) {
-      nextErrors.Delay_Reason = "Delay reason is required.";
-    }
+    if (form.Result === "Delayed") {
+      if (!form.Delay_Reason.trim()) {
+        nextErrors.Delay_Reason = "Delay reason is required.";
+      }
 
-    if (
-      form.Result === "Delayed" &&
-      !form.Rescheduled_Date
-    ) {
-      nextErrors.Rescheduled_Date = "Rescheduled date is required.";
+      if (!form.Rescheduled_Date) {
+        nextErrors.Rescheduled_Date = "Rescheduled date is required.";
+      } else if (
+        form.Launch_Date &&
+        form.Rescheduled_Date < form.Launch_Date
+      ) {
+        nextErrors.Rescheduled_Date =
+          "Rescheduled date cannot be before the launch date.";
+      }
     }
 
     setErrors(nextErrors);
@@ -274,136 +301,113 @@ export default function Launches() {
     return Object.keys(nextErrors).length === 0;
   };
 
-  const submit = (event) => {
+  // CREATE / UPDATE LAUNCH
+  const submit = async (event) => {
     event.preventDefault();
 
-    if (!validate()) return;
+    if (isSaving || !validate()) return;
 
-    const missionID = Number(form.MissionID);
-    const launchNo = Number(form.Launch_No);
-
-    const previousLaunch = form.isEdit
-      ? launches.find(
-        (item) =>
-          item.MissionID === Number(form.originalMissionID) &&
-          item.Launch_No === Number(form.originalLaunchNo)
-      )
-      : null;
-
-    if (
+    // Keep the stored time text (e.g. "17:55 UTC") if it was not changed.
+    const launchTime =
       form.isEdit &&
-      (previousLaunch?.MissionID !== missionID ||
-        previousLaunch?.Launch_No !== launchNo)
-    ) {
-      setErrors({
-        Launch_No: "Mission ID and launch number cannot be changed when editing.",
-      });
-      return;
-    }
+        timeToInput(form.originalTime) === form.Launch_Time
+        ? form.originalTime
+        : timeToDb(form.Launch_Time);
 
     const row = {
-      MissionID: missionID,
-      Launch_No: launchNo,
+      MissionID: Number(form.MissionID),
       Launch_Date: form.Launch_Date,
-      Launch_Time: form.Launch_Time,
+      Launch_Time: launchTime,
       Result: form.Result,
       RocketID: Number(form.RocketID),
       SiteID: Number(form.SiteID),
     };
 
-    const previousResult = previousLaunch?.Result;
-    const isEdit = Boolean(previousLaunch);
-
-    const missionName = labelOf(
-      missions,
-      "MissionID",
-      missionID,
-      "Mission_Name"
-    );
-
-    saveRecord(
-      "launches",
-      row,
-      `${missionName} launch ${isEdit ? "updated" : "added"}.`,
-      "Launch",
-      isEdit
-    );
-
-    const previousCollection =
-      SUBTYPE_COLLECTIONS[previousResult];
-
-    const nextCollection =
-      SUBTYPE_COLLECTIONS[form.Result];
-
-    const key = {
-      MissionID: missionID,
-      Launch_No: launchNo,
-    };
-
-    if (
-      previousCollection &&
-      previousCollection !== nextCollection
-    ) {
-      removeRecord(
-        previousCollection,
-        key,
-        "Launch subtype",
-        "Launch"
-      );
-    }
-
-    let subtypeRow = null;
-
+    // Only the details that belong to the chosen result are sent.
     if (form.Result === "Success") {
-      subtypeRow = {
-        ...key,
-        Result: "Success",
-        Orbit_Achieved: form.Orbit_Achieved.trim(),
-      };
+      row.Orbit_Achieved = form.Orbit_Achieved.trim();
     }
 
     if (form.Result === "Failure") {
-      subtypeRow = {
-        ...key,
-        Result: "Failure",
-        Failure_Cause: form.Failure_Cause.trim(),
-      };
+      row.Failure_Cause = form.Failure_Cause.trim();
     }
 
     if (form.Result === "Delayed") {
-      subtypeRow = {
-        ...key,
-        Result: "Delayed",
-        Delay_Reason: form.Delay_Reason.trim(),
-        Rescheduled_Date: form.Rescheduled_Date,
-      };
+      row.Delay_Reason = form.Delay_Reason.trim();
+      row.Rescheduled_Date = form.Rescheduled_Date;
     }
 
-    if (subtypeRow) {
-      const subtypeRows = {
-        successfulLaunches,
-        failedLaunches,
-        delayedLaunches,
-      };
+    const missionName =
+      missions.find((item) => item.MissionID === row.MissionID)
+        ?.Mission_Name || "Mission";
 
-      const existingSubtype = subtypeRows[nextCollection]?.find(
-        (item) =>
-          item.MissionID === missionID &&
-          item.Launch_No === launchNo
-      );
+    setIsSaving(true);
 
-      saveRecord(
-        nextCollection,
-        subtypeRow,
-        `${form.Result} launch details saved.`,
-        "Launch",
-        Boolean(existingSubtype)
-      );
+    try {
+      const saved = form.isEdit
+        ? await saveRecord(
+          "launches",
+          { ...row, Launch_No: Number(form.Launch_No) },
+          `${missionName} launch #${form.Launch_No} updated.`,
+          "Launch",
+          true
+        )
+        : await saveRecord(
+          "launches",
+          {
+            ...row,
+            ...(form.Launch_No !== ""
+              ? { Launch_No: Number(form.Launch_No) }
+              : {}),
+          },
+          `${missionName} launch added.`,
+          "Launch",
+          false
+        );
+
+      if (saved) {
+        setSelectedKey(launchKey(saved));
+        setForm(null);
+        setErrors({});
+
+        if (!form.isEdit) setPage(1);
+      }
+    } finally {
+      setIsSaving(false);
     }
-
-    setSelectedKey(launchKey(row));
-    setForm(null);
   };
+
+  // DELETE LAUNCH
+  const handleDelete = async () => {
+    if (!pendingDelete || isDeleting) return;
+
+    setIsDeleting(true);
+
+    try {
+      const success = await removeRecord(
+        "launches",
+        {
+          MissionID: pendingDelete.MissionID,
+          Launch_No: pendingDelete.Launch_No,
+        },
+        `${pendingDelete.mission} launch #${pendingDelete.Launch_No}`,
+        "Launch"
+      );
+
+      if (success) {
+        setPendingDelete(null);
+        setSelectedKey(null);
+      }
+    } finally {
+      setIsDeleting(false);
+    }
+  };
+
+  /*
+  |--------------------------------------------------------------------------
+  | Render
+  |--------------------------------------------------------------------------
+  */
 
   if (loading) {
     return (
@@ -416,6 +420,9 @@ export default function Launches() {
       </div>
     );
   }
+
+  const countOf = (value) =>
+    launches.filter((launch) => launch.Result === value).length;
 
   return (
     <div className="space-y-6">
@@ -430,31 +437,59 @@ export default function Launches() {
         }
       />
 
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        {[
-          ["Total launches", launches.length],
-          [
-            "Successful",
-            launches.filter((launch) => launch.Result === "Success").length,
-          ],
-          [
-            "Failed",
-            launches.filter((launch) => launch.Result === "Failure").length,
-          ],
-          [
-            "Delayed",
-            launches.filter((launch) => launch.Result === "Delayed").length,
-          ],
-        ].map(([label, value]) => (
-          <div
-            key={label}
-            className="rounded-xl border border-slate-200 bg-white p-4"
+      {(loadError || optionsError) && (
+        <div className="flex flex-col gap-3 rounded-xl border border-rose-200 bg-rose-50 p-4 sm:flex-row sm:items-center sm:justify-between">
+          <p className="text-sm text-rose-800">
+            {loadError || optionsError}
+          </p>
+
+          <Button
+            variant="secondary"
+            onClick={() => {
+              if (loadError) reload();
+              if (optionsError) loadOptions();
+            }}
           >
-            <p className="text-xs text-slate-500">{label}</p>
-            <p className="mt-2 text-2xl font-semibold text-slate-900">
-              {value}
+            <RefreshCw size={15} />
+            Try again
+          </Button>
+        </div>
+      )}
+
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="rounded-xl border border-slate-200 bg-white p-4">
+          <p className="text-xs text-slate-500">Total launches</p>
+
+          <p className="mt-2 text-2xl font-semibold text-slate-900">
+            {launches.length}
+          </p>
+        </div>
+
+        {LAUNCH_RESULTS.map((item) => (
+          <button
+            key={item}
+            type="button"
+            onClick={() => {
+              setResult(result === item ? "all" : item);
+              setPage(1);
+            }}
+            className={`rounded-xl border bg-white p-4 text-left transition-colors ${result === item
+              ? "border-blue-300"
+              : "border-slate-200 hover:border-slate-300"
+              }`}
+          >
+            <p className="text-xs text-slate-500">
+              {item === "Success"
+                ? "Successful"
+                : item === "Failure"
+                  ? "Failed"
+                  : "Delayed"}
             </p>
-          </div>
+
+            <p className="mt-2 text-2xl font-semibold text-slate-900">
+              {countOf(item)}
+            </p>
+          </button>
         ))}
       </div>
 
@@ -468,9 +503,25 @@ export default function Launches() {
           }}
           options={[
             { value: "all", label: "All results" },
-            ...RESULTS.map((item) => ({
+            ...LAUNCH_RESULTS.map((item) => ({
               value: item,
               label: item,
+            })),
+          ]}
+        />
+
+        <FilterDropdown
+          label="Mission"
+          value={missionFilter}
+          onChange={(value) => {
+            setMissionFilter(value);
+            setPage(1);
+          }}
+          options={[
+            { value: "all", label: "All missions" },
+            ...missions.map((item) => ({
+              value: String(item.MissionID),
+              label: item.Mission_Name,
             })),
           ]}
         />
@@ -497,9 +548,8 @@ export default function Launches() {
             <ol className="divide-y divide-slate-100">
               {paged.slice.map((launch) => {
                 const key = launchKey(launch);
-                const active = selectedKey
-                  ? selectedKey === key
-                  : selected && launchKey(selected) === key;
+                const active =
+                  selected && launchKey(selected) === key;
 
                 return (
                   <li key={key}>
@@ -507,8 +557,8 @@ export default function Launches() {
                       type="button"
                       onClick={() => setSelectedKey(key)}
                       className={`flex w-full gap-4 px-5 py-4 text-left ${active
-                          ? "bg-blue-50/70"
-                          : "hover:bg-slate-50"
+                        ? "bg-blue-50/70"
+                        : "hover:bg-slate-50"
                         }`}
                     >
                       <div className="w-28 shrink-0">
@@ -560,7 +610,7 @@ export default function Launches() {
           {selected && (
             <div className="space-y-4">
               <div className="flex items-start justify-between gap-3">
-                <div>
+                <div className="min-w-0">
                   <p className="text-xs text-slate-500">
                     Launch #{selected.Launch_No}
                   </p>
@@ -570,13 +620,23 @@ export default function Launches() {
                   </h2>
                 </div>
 
-                <Button
-                  variant="secondary"
-                  onClick={() => openForm(selected)}
-                >
-                  <Pencil size={14} />
-                  Edit
-                </Button>
+                <div className="flex shrink-0 gap-2">
+                  <Button
+                    variant="secondary"
+                    onClick={() => openForm(selected)}
+                  >
+                    <Pencil size={14} />
+                    Edit
+                  </Button>
+
+                  <Button
+                    variant="secondary"
+                    onClick={() => setPendingDelete(selected)}
+                  >
+                    <Trash2 size={14} />
+                    Delete
+                  </Button>
+                </div>
               </div>
 
               <div className="flex flex-wrap gap-2">
@@ -584,6 +644,18 @@ export default function Launches() {
               </div>
 
               <div className="grid gap-3">
+                <DetailCard
+                  label="Mission"
+                  value={
+                    <Link
+                      to={`/missions/${selected.MissionID}`}
+                      className="text-blue-700 hover:text-blue-800"
+                    >
+                      {selected.mission}
+                    </Link>
+                  }
+                />
+
                 <DetailCard
                   label="Launch number"
                   value={selected.Launch_No}
@@ -601,39 +673,19 @@ export default function Launches() {
 
                 <DetailCard label="Rocket" value={selected.rocket} />
 
-                <DetailCard
-                  label="Launch site"
-                  value={selected.site}
-                />
-
-                <DetailCard
-                  label="Mission"
-                  value={selected.mission}
-                />
+                <DetailCard label="Launch site" value={selected.site} />
 
                 {selected.Result === "Success" && (
                   <DetailCard
                     label="Orbit achieved"
-                    value={
-                      successfulLaunches.find(
-                        (item) =>
-                          item.MissionID === selected.MissionID &&
-                          item.Launch_No === selected.Launch_No
-                      )?.Orbit_Achieved || "—"
-                    }
+                    value={selected.Orbit_Achieved}
                   />
                 )}
 
                 {selected.Result === "Failure" && (
                   <DetailCard
                     label="Failure cause"
-                    value={
-                      failedLaunches.find(
-                        (item) =>
-                          item.MissionID === selected.MissionID &&
-                          item.Launch_No === selected.Launch_No
-                      )?.Failure_Cause || "—"
-                    }
+                    value={selected.Failure_Cause}
                   />
                 )}
 
@@ -641,24 +693,12 @@ export default function Launches() {
                   <>
                     <DetailCard
                       label="Delay reason"
-                      value={
-                        delayedLaunches.find(
-                          (item) =>
-                            item.MissionID === selected.MissionID &&
-                            item.Launch_No === selected.Launch_No
-                        )?.Delay_Reason || "—"
-                      }
+                      value={selected.Delay_Reason}
                     />
 
                     <DetailCard
                       label="Rescheduled date"
-                      value={formatDate(
-                        delayedLaunches.find(
-                          (item) =>
-                            item.MissionID === selected.MissionID &&
-                            item.Launch_No === selected.Launch_No
-                        )?.Rescheduled_Date
-                      )}
+                      value={formatDate(selected.Rescheduled_Date)}
                     />
                   </>
                 )}
@@ -671,19 +711,28 @@ export default function Launches() {
       <Modal
         open={Boolean(form)}
         title={form?.isEdit ? "Edit launch" : "Add launch"}
-        size="lg"
-        onClose={() => setForm(null)}
+        size="xl"
+        onClose={closeForm}
         footer={
           <>
             <Button
               variant="secondary"
-              onClick={() => setForm(null)}
+              onClick={closeForm}
+              disabled={isSaving}
             >
               Cancel
             </Button>
 
-            <Button type="submit" form="launch-form">
-              {form?.isEdit ? "Save changes" : "Add launch"}
+            <Button
+              type="submit"
+              form="launch-form"
+              disabled={isSaving}
+            >
+              {isSaving
+                ? "Saving..."
+                : form?.isEdit
+                  ? "Save changes"
+                  : "Add launch"}
             </Button>
           </>
         }
@@ -722,12 +771,13 @@ export default function Launches() {
 
             <FormField
               label="Launch number"
-              required
               error={errors.Launch_No}
             >
               <input
                 type="number"
                 min="1"
+                step="1"
+                placeholder={form.isEdit ? "" : "Auto"}
                 className={inputClass(errors.Launch_No)}
                 value={form.Launch_No}
                 onChange={(event) =>
@@ -751,12 +801,13 @@ export default function Launches() {
               >
                 <option value="">Select rocket</option>
 
-                {rockets.map((rocket) => (
+                {options.rockets.map((rocket) => (
                   <option
                     key={rocket.RocketID}
                     value={rocket.RocketID}
                   >
                     {rocket.Rocket_Name}
+                    {rocket.Status === "Retired" ? " (Retired)" : ""}
                   </option>
                 ))}
               </select>
@@ -776,7 +827,7 @@ export default function Launches() {
               >
                 <option value="">Select site</option>
 
-                {sites.map((site) => (
+                {options.sites.map((site) => (
                   <option key={site.SiteID} value={site.SiteID}>
                     {site.Site_Name}
                   </option>
@@ -800,7 +851,7 @@ export default function Launches() {
             </FormField>
 
             <FormField
-              label="Launch time"
+              label="Launch time (UTC)"
               required
               error={errors.Launch_Time}
             >
@@ -814,77 +865,97 @@ export default function Launches() {
               />
             </FormField>
 
-            <FormField
-              label="Result"
-              required
-              error={errors.Result}
-            >
-              <select
-                className={inputClass(errors.Result)}
-                value={form.Result}
-                onChange={(event) =>
-                  onChange("Result", event.target.value)
-                }
+            <div className="sm:col-span-2">
+              <FormField
+                label="Result"
+                required
+                error={errors.Result}
               >
-                <option value="">Select result</option>
+                <select
+                  className={inputClass(errors.Result)}
+                  value={form.Result}
+                  onChange={(event) =>
+                    onChange("Result", event.target.value)
+                  }
+                >
+                  <option value="">Select result</option>
 
-                {RESULTS.map((item) => (
-                  <option key={item} value={item}>
-                    {item}
-                  </option>
-                ))}
-              </select>
-            </FormField>
+                  {LAUNCH_RESULTS.map((item) => (
+                    <option key={item} value={item}>
+                      {item}
+                    </option>
+                  ))}
+                </select>
+              </FormField>
+            </div>
+
+            {form.isEdit &&
+              form.Result &&
+              form.Result !== form.originalResult && (
+                <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 sm:col-span-2">
+                  Changing the result replaces the previous outcome
+                  details with the ones entered below.
+                </p>
+              )}
 
             {form.Result === "Success" && (
-              <FormField
-                label="Orbit achieved"
-                required
-                error={errors.Orbit_Achieved}
-              >
-                <input
-                  className={inputClass(errors.Orbit_Achieved)}
-                  value={form.Orbit_Achieved}
-                  onChange={(event) =>
-                    onChange("Orbit_Achieved", event.target.value)
-                  }
-                />
-              </FormField>
+              <div className="sm:col-span-2">
+                <FormField
+                  label="Orbit achieved"
+                  required
+                  error={errors.Orbit_Achieved}
+                >
+                  <input
+                    className={inputClass(errors.Orbit_Achieved)}
+                    value={form.Orbit_Achieved}
+                    maxLength={100}
+                    onChange={(event) =>
+                      onChange("Orbit_Achieved", event.target.value)
+                    }
+                  />
+                </FormField>
+              </div>
             )}
 
             {form.Result === "Failure" && (
-              <FormField
-                label="Failure cause"
-                required
-                error={errors.Failure_Cause}
-              >
-                <textarea
-                  rows={3}
-                  className={inputClass(errors.Failure_Cause)}
-                  value={form.Failure_Cause}
-                  onChange={(event) =>
-                    onChange("Failure_Cause", event.target.value)
-                  }
-                />
-              </FormField>
+              <div className="sm:col-span-2">
+                <FormField
+                  label="Failure cause"
+                  required
+                  error={errors.Failure_Cause}
+                >
+                  <textarea
+                    rows={3}
+                    maxLength={200}
+                    className={textareaClass(errors.Failure_Cause)}
+                    value={form.Failure_Cause}
+                    onChange={(event) =>
+                      onChange("Failure_Cause", event.target.value)
+                    }
+                  />
+                </FormField>
+              </div>
             )}
 
             {form.Result === "Delayed" && (
               <>
-                <FormField
-                  label="Delay reason"
-                  required
-                  error={errors.Delay_Reason}
-                >
-                  <textarea
-                    rows={3}
-                    className={inputClass(errors.Delay_Reason)}
-                    value={form.Delay_Reason}
-                    onChange={(event) =>
-                      onChange("Delay_Reason", event.target.value)
-                    }
-                  />
-                </FormField>
+                <div className="sm:col-span-2">
+                  <FormField
+                    label="Delay reason"
+                    required
+                    error={errors.Delay_Reason}
+                  >
+                    <textarea
+                      rows={3}
+                      maxLength={200}
+                      className={textareaClass(errors.Delay_Reason)}
+                      value={form.Delay_Reason}
+                      onChange={(event) =>
+                        onChange("Delay_Reason", event.target.value)
+                      }
+                    />
+                  </FormField>
+                </div>
 
                 <FormField
                   label="Rescheduled date"
@@ -905,6 +976,21 @@ export default function Launches() {
           </form>
         )}
       </Modal>
+
+      <ConfirmationDialog
+        open={Boolean(pendingDelete)}
+        title="Delete launch"
+        confirmLabel={isDeleting ? "Deleting..." : "Delete"}
+        message={
+          pendingDelete
+            ? `Delete launch #${pendingDelete.Launch_No} of ${pendingDelete.mission}? Its outcome details will be removed too.`
+            : ""
+        }
+        onClose={() => {
+          if (!isDeleting) setPendingDelete(null);
+        }}
+        onConfirm={handleDelete}
+      />
     </div>
   );
 }
