@@ -291,22 +291,10 @@ function blockReason(state, collection, id) {
     return [];
   }
 
+  // Missions are checked by the database (it counts the linked
+  // launches, satellites and crew assignments and returns a clear message).
   if (collection === "missions") {
-    const hits = [];
-
-    if (state.launches.some((row) => row.MissionID === id)) {
-      hits.push("launches");
-    }
-
-    if (state.satellites.some((row) => row.MissionID === id)) {
-      hits.push("satellites");
-    }
-
-    if (state.assignments.some((row) => row.MissionID === id)) {
-      hits.push("crew assignments");
-    }
-
-    return hits;
+    return [];
   }
 
   if (collection === "astronauts") {
@@ -591,9 +579,12 @@ export function OperationsProvider({ children }) {
           );
         }
 
-        const preparedRow = isEdit
-          ? row
-          : prepareRow(state, collection, row);
+        // Missions get their ID from the database, so the client never
+        // guesses one (a guess can clash with rows it has not loaded).
+        const preparedRow =
+          isEdit || collection === "missions"
+            ? row
+            : prepareRow(state, collection, row);
 
         let savedRow = preparedRow;
 

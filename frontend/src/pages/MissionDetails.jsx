@@ -1,51 +1,107 @@
-import { useState } from "react";
-import { Link, useParams } from "react-router-dom";
-import { ArrowLeft, Pencil, Trash2 } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Link, useNavigate, useParams } from "react-router-dom";
+import { ArrowLeft, Pencil, RefreshCw, Trash2 } from "lucide-react";
 
 import PageHeader from "../components/common/PageHeader";
 import Button from "../components/common/Button";
 import DetailCard from "../components/common/DetailCard";
 import StatusBadge from "../components/common/StatusBadge";
 import EmptyState from "../components/common/EmptyState";
+import LoadingState from "../components/common/LoadingState";
 import Modal from "../components/common/Modal";
 import ConfirmationDialog from "../components/common/ConfirmationDialog";
 
 import MissionForm from "../components/forms/MissionForm";
 
 import { useOperations } from "../context/OperationsContext";
-import { formatDate, formatTime, labelOf } from "../utils/format";
+import { getMissionDetails } from "../services/missionService";
+import { formatDate, formatNumber, formatTime } from "../utils/format";
 import { validateMission } from "../utils/validate";
+import { MISSION_TYPES } from "../data/constants";
 
 export default function MissionDetails() {
   const { id } = useParams();
+  const navigate = useNavigate();
 
-  const {
-    missions,
-    agencies,
-    launches,
-    rockets,
-    sites,
-    satellites,
-    astronauts,
-    assignments,
-    saveRecord,
-    removeRecord,
-  } = useOperations();
+  const { missions, agencies, saveRecord, removeRecord } =
+    useOperations();
 
-  const mission = missions.find(
-    (row) => row.MissionID === Number(id)
-  );
+  // Data for this page comes straight from the database.
+  const [details, setDetails] = useState(null);
+  const [state, setState] = useState("loading"); // loading | ready | missing | error
+  const [errorMessage, setErrorMessage] = useState("");
 
   const [editing, setEditing] = useState(false);
   const [form, setForm] = useState(null);
   const [errors, setErrors] = useState({});
   const [confirming, setConfirming] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
 
-  if (!mission) {
+  // Only the newest request may update the page.
+  const requestId = useRef(0);
+
+  const load = useCallback(async () => {
+    const current = ++requestId.current;
+
+    setState("loading");
+    setErrorMessage("");
+
+    try {
+      const result = await getMissionDetails(id);
+
+      if (current !== requestId.current) return;
+
+      setDetails(result);
+      setState("ready");
+    } catch (error) {
+      if (current !== requestId.current) return;
+
+      setDetails(null);
+
+      if (error.status === 404) {
+        setState("missing");
+      } else {
+        setErrorMessage(
+          error.message || "Unable to load this mission."
+        );
+        setState("error");
+      }
+    }
+  }, [id]);
+
+  useEffect(() => {
+    load();
+
+    return () => {
+      requestId.current += 1;
+    };
+  }, [load]);
+
+  const backLink = (
+    <Link
+      to="/missions"
+      className="inline-flex items-center gap-1.5 text-sm text-slate-500 hover:text-slate-800"
+    >
+      <ArrowLeft size={15} />
+      Missions
+    </Link>
+  );
+
+  if (state === "loading") {
+    return (
+      <div className="space-y-6">
+        {backLink}
+        <LoadingState />
+      </div>
+    );
+  }
+
+  if (state === "missing") {
     return (
       <EmptyState
         title="Mission not found"
-        description="This mission is not in the current register."
+        description="This mission does not exist in the database."
         action={
           <Link
             to="/missions"
@@ -58,30 +114,42 @@ export default function MissionDetails() {
     );
   }
 
-  const missionLaunches = launches.filter(
-    (launch) => launch.MissionID === mission.MissionID
-  );
+  if (state === "error" || !details) {
+    return (
+      <div className="space-y-6">
+        {backLink}
 
-  const missionSatellites = satellites.filter(
-    (satellite) => satellite.MissionID === mission.MissionID
-  );
+        <div className="flex flex-col gap-3 rounded-xl border border-rose-200 bg-rose-50 p-4 sm:flex-row sm:items-center sm:justify-between">
+          <p className="text-sm text-rose-800">
+            {errorMessage || "Unable to load this mission."}
+          </p>
 
-  const crew = assignments
-    .filter(
-      (assignment) =>
-        assignment.MissionID === mission.MissionID
-    )
-    .map((assignment) => ({
-      ...assignment,
-      astronaut: astronauts.find(
-        (astronaut) =>
-          astronaut.AstronautID === assignment.AstronautID
-      ),
-    }));
+          <Button variant="secondary" onClick={load}>
+            <RefreshCw size={15} />
+            Try again
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
+  const { mission, launches, crew, satellites } = details;
+
+  const typeSuggestions = [
+    ...new Set([
+      ...MISSION_TYPES,
+      ...missions.map((row) => row.Mission_Type).filter(Boolean),
+    ]),
+  ].sort();
 
   const startEdit = () => {
     setForm({
       ...mission,
+      Objective: mission.Objective || "",
+      Mission_Type: mission.Mission_Type || "",
+      Start_Date: mission.Start_Date
+        ? String(mission.Start_Date).slice(0, 10)
+        : "",
       AgencyID: String(mission.AgencyID),
     });
 
@@ -101,8 +169,10 @@ export default function MissionDetails() {
     }));
   };
 
-  const submit = (event) => {
+  const submit = async (event) => {
     event.preventDefault();
+
+    if (isSaving) return;
 
     const nextErrors = validateMission(form);
 
@@ -114,34 +184,59 @@ export default function MissionDetails() {
     const row = {
       MissionID: mission.MissionID,
       Mission_Name: form.Mission_Name.trim(),
-      Objective: form.Objective?.trim() || null,
-      Mission_Type: form.Mission_Type || null,
+      Objective: (form.Objective || "").trim() || null,
+      Mission_Type: form.Mission_Type.trim(),
       Start_Date: form.Start_Date,
       Status: form.Status,
       AgencyID: Number(form.AgencyID),
     };
 
-    saveRecord(
-      "missions",
-      row,
-      `${row.Mission_Name} updated.`,
-      "Mission",
-      true
-    );
+    setIsSaving(true);
 
-    setEditing(false);
+    try {
+      const success = await saveRecord(
+        "missions",
+        row,
+        `${row.Mission_Name} updated.`,
+        "Mission",
+        true
+      );
+
+      if (success) {
+        setEditing(false);
+        await load();
+      }
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleDelete = async () => {
+    if (isDeleting) return;
+
+    setIsDeleting(true);
+
+    try {
+      const success = await removeRecord(
+        "missions",
+        mission.MissionID,
+        mission.Mission_Name,
+        "Mission"
+      );
+
+      if (success) {
+        setConfirming(false);
+        navigate("/missions", { replace: true });
+      }
+    } finally {
+      setIsDeleting(false);
+    }
   };
 
   return (
     <div className="space-y-6">
 
-      <Link
-        to="/missions"
-        className="inline-flex items-center gap-1.5 text-sm text-slate-500 hover:text-slate-800"
-      >
-        <ArrowLeft size={15} />
-        Missions
-      </Link>
+      {backLink}
 
       <PageHeader
         title={mission.Mission_Name}
@@ -179,12 +274,7 @@ export default function MissionDetails() {
 
         <DetailCard
           label="Agency"
-          value={labelOf(
-            agencies,
-            "AgencyID",
-            mission.AgencyID,
-            "Agency_Name"
-          )}
+          value={mission.Agency_Name || "—"}
         />
 
         <DetailCard
@@ -220,18 +310,18 @@ export default function MissionDetails() {
         {/* Launches */}
         <section className="rounded-xl border border-slate-200 bg-white p-5">
           <h2 className="text-sm font-semibold text-slate-900">
-            Launch Association
+            Launch Association ({launches.length})
           </h2>
 
           <div className="mt-4 space-y-3">
 
-            {missionLaunches.length === 0 && (
+            {launches.length === 0 && (
               <p className="text-sm text-slate-500">
                 No launch has been filed for this mission.
               </p>
             )}
 
-            {missionLaunches.map((launch) => (
+            {launches.map((launch) => (
               <div
                 key={`${launch.MissionID}-${launch.Launch_No}`}
                 className="rounded-lg border border-slate-100 p-3"
@@ -253,19 +343,9 @@ export default function MissionDetails() {
                 </p>
 
                 <p className="mt-2 text-sm text-slate-600">
-                  {labelOf(
-                    rockets,
-                    "RocketID",
-                    launch.RocketID,
-                    "Rocket_Name"
-                  )}
+                  {launch.Rocket_Name || "—"}
                   {" from "}
-                  {labelOf(
-                    sites,
-                    "SiteID",
-                    launch.SiteID,
-                    "Site_Name"
-                  )}
+                  {launch.Site_Name || "—"}
                 </p>
               </div>
             ))}
@@ -276,7 +356,7 @@ export default function MissionDetails() {
         {/* Crew Assignments */}
         <section className="rounded-xl border border-slate-200 bg-white p-5">
           <h2 className="text-sm font-semibold text-slate-900">
-            Crew Assignments
+            Crew Assignments ({crew.length})
           </h2>
 
           <div className="mt-4 space-y-3">
@@ -294,13 +374,13 @@ export default function MissionDetails() {
                 className="flex items-center justify-between rounded-lg border border-slate-100 px-3 py-2.5 hover:border-blue-200"
               >
                 <span className="text-sm font-medium text-slate-800">
-                  {assignment.astronaut
-                    ? `${assignment.astronaut.First_Name} ${assignment.astronaut.Last_Name}`
-                    : "Unknown astronaut"}
+                  {assignment.First_Name} {assignment.Last_Name}
                 </span>
 
-                <span className="text-xs text-slate-500">
+                <span className="text-right text-xs text-slate-500">
                   {assignment.Role}
+                  {" · "}
+                  {formatDate(assignment.Assigned_Date)}
                 </span>
               </Link>
             ))}
@@ -314,18 +394,18 @@ export default function MissionDetails() {
       <section className="rounded-xl border border-slate-200 bg-white p-5">
 
         <h2 className="text-sm font-semibold text-slate-900">
-          Associated Satellites
+          Associated Satellites ({satellites.length})
         </h2>
 
         <div className="mt-4 grid gap-3 md:grid-cols-2">
 
-          {missionSatellites.length === 0 && (
+          {satellites.length === 0 && (
             <p className="text-sm text-slate-500">
               No satellites are linked to this mission.
             </p>
           )}
 
-          {missionSatellites.map((satellite) => (
+          {satellites.map((satellite) => (
             <div
               key={satellite.SatelliteID}
               className="rounded-lg border border-slate-100 p-3"
@@ -341,7 +421,7 @@ export default function MissionDetails() {
               </p>
 
               <p className="mt-2 text-xs text-slate-500">
-                Weight: {satellite.Weight_kg} kg
+                Weight: {formatNumber(satellite.Weight_kg)} kg
               </p>
             </div>
           ))}
@@ -355,12 +435,15 @@ export default function MissionDetails() {
         open={editing}
         title="Edit Mission"
         size="lg"
-        onClose={() => setEditing(false)}
+        onClose={() => {
+          if (!isSaving) setEditing(false);
+        }}
         footer={
           <>
             <Button
               variant="secondary"
               onClick={() => setEditing(false)}
+              disabled={isSaving}
             >
               Cancel
             </Button>
@@ -368,8 +451,9 @@ export default function MissionDetails() {
             <Button
               type="submit"
               form="mission-detail-form"
+              disabled={isSaving}
             >
-              Save Changes
+              {isSaving ? "Saving..." : "Save Changes"}
             </Button>
           </>
         }
@@ -384,6 +468,7 @@ export default function MissionDetails() {
               errors={errors}
               onChange={onChange}
               agencies={agencies}
+              missionTypes={typeSuggestions}
             />
           </form>
         )}
@@ -393,22 +478,12 @@ export default function MissionDetails() {
       <ConfirmationDialog
         open={confirming}
         title="Delete Mission"
+        confirmLabel={isDeleting ? "Deleting..." : "Delete"}
         message={`Delete ${mission.Mission_Name}? Linked launches, satellites, and crew assignments must be removed first.`}
-        onClose={() => setConfirming(false)}
-        onConfirm={() => {
-          const removed = removeRecord(
-            "missions",
-            mission.MissionID,
-            mission.Mission_Name,
-            "Mission"
-          );
-
-          setConfirming(false);
-
-          if (removed) {
-            window.history.back();
-          }
+        onClose={() => {
+          if (!isDeleting) setConfirming(false);
         }}
+        onConfirm={handleDelete}
       />
 
     </div>

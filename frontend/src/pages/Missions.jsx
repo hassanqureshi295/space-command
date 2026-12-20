@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { Eye, Pencil, Plus, Trash2 } from "lucide-react";
+import { Eye, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
 
 import PageHeader from "../components/common/PageHeader";
 import SearchBar from "../components/common/SearchBar";
@@ -16,8 +16,8 @@ import LoadingState from "../components/common/LoadingState";
 import MissionForm from "../components/forms/MissionForm";
 
 import { useOperations } from "../context/OperationsContext";
-import useInitialLoad from "../hooks/useInitialLoad";
 import { formatDate, labelOf, paginate } from "../utils/format";
+import { validateMission } from "../utils/validate";
 import { MISSION_STATUSES, MISSION_TYPES } from "../data/constants";
 
 const EMPTY = {
@@ -32,13 +32,20 @@ const EMPTY = {
 const PAGE_SIZE = 8;
 
 export default function Missions() {
-  const loading = useInitialLoad();
-
-  const { missions, agencies, saveRecord, removeRecord } = useOperations();
+  const {
+    missions,
+    agencies,
+    loading,
+    loadErrors,
+    reload,
+    saveRecord,
+    removeRecord,
+  } = useOperations();
 
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState("all");
   const [type, setType] = useState("all");
+  const [agency, setAgency] = useState("all");
   const [page, setPage] = useState(1);
   const [modal, setModal] = useState(null);
   const [form, setForm] = useState(EMPTY);
@@ -46,6 +53,23 @@ export default function Missions() {
   const [pendingDelete, setPendingDelete] = useState(null);
   const [isSaving, setIsSaving] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
+
+  const loadError = loadErrors?.missions || loadErrors?.agencies;
+
+  // Types that exist in the database (used by the filter).
+  const typesInData = useMemo(
+    () =>
+      [...new Set(missions.map((mission) => mission.Mission_Type))]
+        .filter(Boolean)
+        .sort(),
+    [missions]
+  );
+
+  // Suggestions for the form: known types + any type already in use.
+  const typeSuggestions = useMemo(
+    () => [...new Set([...MISSION_TYPES, ...typesInData])].sort(),
+    [typesInData]
+  );
 
   const filtered = useMemo(() => {
     const query = search.trim().toLowerCase();
@@ -61,18 +85,20 @@ export default function Missions() {
         );
       })
       .filter((mission) => {
-        const agency = labelOf(
-          agencies,
-          "AgencyID",
-          mission.AgencyID,
-          "Agency_Name"
-        );
+        const agencyName =
+          mission.Agency_Name ||
+          labelOf(
+            agencies,
+            "AgencyID",
+            mission.AgencyID,
+            "Agency_Name"
+          );
 
         const searchableText = [
           mission.Mission_Name,
           mission.Objective,
           mission.Mission_Type,
-          agency,
+          agencyName,
         ]
           .filter(Boolean)
           .join(" ")
@@ -83,10 +109,18 @@ export default function Missions() {
           status === "all" || mission.Status === status;
         const matchesType =
           type === "all" || mission.Mission_Type === type;
+        const matchesAgency =
+          agency === "all" ||
+          String(mission.AgencyID) === agency;
 
-        return matchesQuery && matchesStatus && matchesType;
+        return (
+          matchesQuery &&
+          matchesStatus &&
+          matchesType &&
+          matchesAgency
+        );
       });
-  }, [missions, agencies, search, status, type]);
+  }, [missions, agencies, search, status, type, agency]);
 
   const paged = paginate(filtered, page, PAGE_SIZE);
 
@@ -99,6 +133,8 @@ export default function Missions() {
   const openEdit = (mission) => {
     setForm({
       ...mission,
+      Objective: mission.Objective || "",
+      Mission_Type: mission.Mission_Type || "",
       Start_Date: mission.Start_Date
         ? String(mission.Start_Date).slice(0, 10)
         : "",
@@ -127,27 +163,7 @@ export default function Missions() {
 
     if (isSaving) return;
 
-    const nextErrors = {};
-
-    if (!form.Mission_Name.trim()) {
-      nextErrors.Mission_Name = "Mission name is required.";
-    }
-
-    if (!form.Mission_Type) {
-      nextErrors.Mission_Type = "Mission type is required.";
-    }
-
-    if (!form.Start_Date) {
-      nextErrors.Start_Date = "Start date is required.";
-    }
-
-    if (!form.Status) {
-      nextErrors.Status = "Status is required.";
-    }
-
-    if (!form.AgencyID) {
-      nextErrors.AgencyID = "Please select an agency.";
-    }
+    const nextErrors = validateMission(form);
 
     if (Object.keys(nextErrors).length > 0) {
       setErrors(nextErrors);
@@ -156,8 +172,8 @@ export default function Missions() {
 
     const row = {
       Mission_Name: form.Mission_Name.trim(),
-      Objective: form.Objective.trim(),
-      Mission_Type: form.Mission_Type,
+      Objective: (form.Objective || "").trim() || null,
+      Mission_Type: form.Mission_Type.trim(),
       Start_Date: form.Start_Date,
       Status: form.Status,
       AgencyID: Number(form.AgencyID),
@@ -166,30 +182,27 @@ export default function Missions() {
     setIsSaving(true);
 
     try {
-      let success;
-
-      if (form.MissionID) {
-        success = await saveRecord(
+      const success = form.MissionID
+        ? await saveRecord(
           "missions",
           { ...row, MissionID: form.MissionID },
           `${row.Mission_Name} updated.`,
           "Mission",
           true
-        );
-      } else {
-        success = await saveRecord(
+        )
+        : await saveRecord(
           "missions",
           row,
           `${row.Mission_Name} added.`,
           "Mission",
           false
         );
-      }
 
       if (success) {
         setModal(null);
         setForm({ ...EMPTY });
         setErrors({});
+        setPage(1);
       }
     } finally {
       setIsSaving(false);
@@ -243,7 +256,28 @@ export default function Missions() {
         }
       />
 
+      {loadError && (
+        <div className="flex flex-col gap-3 rounded-xl border border-rose-200 bg-rose-50 p-4 sm:flex-row sm:items-center sm:justify-between">
+          <p className="text-sm text-rose-800">
+            {loadError}
+          </p>
+
+          <Button variant="secondary" onClick={reload}>
+            <RefreshCw size={15} />
+            Try again
+          </Button>
+        </div>
+      )}
+
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="rounded-xl border border-slate-200 bg-white p-4">
+          <p className="text-xs text-slate-500">Total missions</p>
+
+          <p className="mt-2 text-2xl font-semibold text-slate-900">
+            {missions.length}
+          </p>
+        </div>
+
         {MISSION_STATUSES.map((item) => (
           <button
             key={item}
@@ -253,8 +287,8 @@ export default function Missions() {
               setPage(1);
             }}
             className={`rounded-xl border bg-white p-4 text-left transition-colors ${status === item
-                ? "border-blue-300"
-                : "border-slate-200 hover:border-slate-300"
+              ? "border-blue-300"
+              : "border-slate-200 hover:border-slate-300"
               }`}
           >
             <p className="text-xs text-slate-500">{item}</p>
@@ -278,7 +312,23 @@ export default function Missions() {
             </p>
           </div>
 
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+          <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end">
+            <FilterDropdown
+              label="Agency"
+              value={agency}
+              onChange={(value) => {
+                setAgency(value);
+                setPage(1);
+              }}
+              options={[
+                { value: "all", label: "All agencies" },
+                ...agencies.map((item) => ({
+                  value: String(item.AgencyID),
+                  label: item.Agency_Name,
+                })),
+              ]}
+            />
+
             <FilterDropdown
               label="Type"
               value={type}
@@ -288,7 +338,7 @@ export default function Missions() {
               }}
               options={[
                 { value: "all", label: "All types" },
-                ...MISSION_TYPES.map((item) => ({
+                ...typesInData.map((item) => ({
                   value: item,
                   label: item,
                 })),
@@ -311,7 +361,7 @@ export default function Missions() {
           rowKey="MissionID"
           rows={paged.slice}
           emptyTitle="No missions found"
-          emptyDescription="Adjust the status, type, or search."
+          emptyDescription="Adjust the status, type, agency, or search."
           columns={[
             {
               key: "Mission_Name",
@@ -328,15 +378,18 @@ export default function Missions() {
             {
               key: "Mission_Type",
               header: "Type",
+              render: (row) => row.Mission_Type || "—",
             },
             {
               key: "Objective",
               header: "Objective",
+              render: (row) => row.Objective || "—",
             },
             {
               key: "Agency",
               header: "Agency",
               render: (row) =>
+                row.Agency_Name ||
                 labelOf(
                   agencies,
                   "AgencyID",
@@ -433,6 +486,7 @@ export default function Missions() {
             errors={errors}
             onChange={onChange}
             agencies={agencies}
+            missionTypes={typeSuggestions}
           />
         </form>
       </Modal>
@@ -440,6 +494,7 @@ export default function Missions() {
       <ConfirmationDialog
         open={Boolean(pendingDelete)}
         title="Delete mission"
+        confirmLabel={isDeleting ? "Deleting..." : "Delete"}
         message={
           pendingDelete
             ? `Delete ${pendingDelete.Mission_Name}? Linked launches, satellites, and crew assignments must be removed first.`

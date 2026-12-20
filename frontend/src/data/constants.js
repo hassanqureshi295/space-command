@@ -1,8 +1,11 @@
+// Suggested mission types (they match the Oracle data). The mission
+// form also accepts any other type, and the page adds every type that
+// already exists in the database.
 export const MISSION_TYPES = [
-    "Crewed",
-    "Robotic",
-    "Cargo",
-    "Exploration",
+    "Lunar Exploration",
+    "Planetary Science",
+    "Asteroid Exploration",
+    "Earth Observation",
 ];
 
 export const MISSION_STATUSES = [

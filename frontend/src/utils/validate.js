@@ -44,6 +44,14 @@ function validDate(value, label) {
   return "";
 }
 
+function maxLength(value, max, label) {
+  if (String(value ?? "").trim().length > max) {
+    return `${label} must be ${max} characters or fewer.`;
+  }
+
+  return "";
+}
+
 function oneOf(value, allowed, label) {
   if (!allowed.includes(value)) {
     return `${label} must be one of: ${allowed.join(", ")}.`;
@@ -94,7 +102,13 @@ export function validateAgency(form) {
 
 export function validateMission(form) {
   return compact({
-    Mission_Name: required(form.Mission_Name, "Mission name"),
+    Mission_Name:
+      required(form.Mission_Name, "Mission name") ||
+      maxLength(form.Mission_Name, 100, "Mission name"),
+    Mission_Type:
+      required(form.Mission_Type, "Mission type") ||
+      maxLength(form.Mission_Type, 50, "Mission type"),
+    Objective: maxLength(form.Objective, 200, "Objective"),
     Start_Date: validDate(form.Start_Date, "Start date"),
     Status: oneOf(
       form.Status,
