@@ -1,0 +1,62 @@
+[
+  {
+    "AgencyID": 1,
+    "Agency_Name": "NASA",
+    "Country": "USA",
+    "Founded_Year": 1958
+  },
+  {
+    "AgencyID": 2,
+    "Agency_Name": "European Space Agency",
+    "Country": "France",
+    "Founded_Year": 1975
+  },
+  {
+    "AgencyID": 3,
+    "Agency_Name": "ISRO",
+    "Country": "India",
+    "Founded_Year": 1969
+  },
+  {
+    "AgencyID": 4,
+    "Agency_Name": "JAXA",
+    "Country": "Japan",
+    "Founded_Year": 2003
+  },
+  {
+    "AgencyID": 5,
+    "Agency_Name": "Roscosmos",
+    "Country": "Russia",
+    "Founded_Year": 1992
+  },
+  {
+    "AgencyID": 6,
+    "Agency_Name": "CNSA",
+    "Country": "China",
+    "Founded_Year": 1993
+  },
+  {
+    "AgencyID": 7,
+    "Agency_Name": "SUPARCO",
+    "Country": "Pakistan",
+    "Founded_Year": 1961
+  },
+  {
+    "AgencyID": 8,
+    "Agency_Name": "UAE Space Agency",
+    "Country": "UAE",
+    "Founded_Year": 2014
+  },
+  {
+    "AgencyID": 9,
+    "Agency_Name": "Canadian Space Agency",
+    "Country": "Canada",
+    "Founded_Year": 1989
+  },
+  {
+    "AgencyID": 10,
+    "Agency_Name": "KARI",
+    "Country": "South Korea",
+    "Founded_Year": 1989
+  }
+]

@@ -1,0 +1,140 @@
+[{
+  "_id": {
+    "$oid": "6b2678dfd58382c9fe7a34cc"
+  },
+  "MissionID": 1,
+  "Mission_Name": "Artemis II",
+  "Objective": "Crewed flyby test of Orion around the Moon",
+  "Mission_Type": "Lunar Exploration",
+  "Start_Date": {
+    "$date": "2026-04-01T00:00:00.000Z"
+  },
+  "Status": "Completed",
+  "AgencyID": 1
+},
+{
+  "_id": {
+    "$oid": "6b2678dfd58382c9fe7a34cd"
+  },
+  "MissionID": 2,
+  "Mission_Name": "Chandrayaan-3",
+  "Objective": "Soft landing near the lunar south pole",
+  "Mission_Type": "Lunar Exploration",
+  "Start_Date": {
+    "$date": "2023-07-14T00:00:00.000Z"
+  },
+  "Status": "Completed",
+  "AgencyID": 3
+},
+{
+  "_id": {
+    "$oid": "6b2678dfd58382c9fe7a34ce"
+  },
+  "MissionID": 3,
+  "Mission_Name": "Hayabusa2",
+  "Objective": "Asteroid sample return from Ryugu",
+  "Mission_Type": "Asteroid Exploration",
+  "Start_Date": {
+    "$date": "2014-12-03T00:00:00.000Z"
+  },
+  "Status": "Completed",
+  "AgencyID": 4
+},
+{
+  "_id": {
+    "$oid": "6b2678dfd58382c9fe7a34cf"
+  },
+  "MissionID": 4,
+  "Mission_Name": "RADARSAT Constellation",
+  "Objective": "Earth observation and maritime surveillance",
+  "Mission_Type": "Earth Observation",
+  "Start_Date": {
+    "$date": "2019-06-12T00:00:00.000Z"
+  },
+  "Status": "Active",
+  "AgencyID": 9
+},
+{
+  "_id": {
+    "$oid": "6b2678dfd58382c9fe7a34d0"
+  },
+  "MissionID": 5,
+  "Mission_Name": "Chang'e-5",
+  "Objective": "Collect and return lunar samples",
+  "Mission_Type": "Lunar Exploration",
+  "Start_Date": {
+    "$date": "2020-11-23T00:00:00.000Z"
+  },
+  "Status": "Completed",
+  "AgencyID": 6
+},
+{
+  "_id": {
+    "$oid": "6b2678dfd58382c9fe7a34d1"
+  },
+  "MissionID": 6,
+  "Mission_Name": "Hope Probe",
+  "Objective": "Study the Martian atmosphere",
+  "Mission_Type": "Planetary Science",
+  "Start_Date": {
+    "$date": "2020-07-20T00:00:00.000Z"
+  },
+  "Status": "Active",
+  "AgencyID": 8
+},
+{
+  "_id": {
+    "$oid": "6b2678dfd58382c9fe7a34d2"
+  },
+  "MissionID": 7,
+  "Mission_Name": "ExoMars TGO",
+  "Objective": "Trace gas detection in Mars atmosphere",
+  "Mission_Type": "Planetary Science",
+  "Start_Date": {
+    "$date": "2016-03-14T00:00:00.000Z"
+  },
+  "Status": "Active",
+  "AgencyID": 2
+},
+{
+  "_id": {
+    "$oid": "6b2678dfd58382c9fe7a34d3"
+  },
+  "MissionID": 8,
+  "Mission_Name": "PRSS-1",
+  "Objective": "Remote sensing satellite deployment",
+  "Mission_Type": "Earth Observation",
+  "Start_Date": {
+    "$date": "2018-07-09T00:00:00.000Z"
+  },
+  "Status": "Completed",
+  "AgencyID": 7
+},
+{
+  "_id": {
+    "$oid": "6b2678dfd58382c9fe7a34d4"
+  },
+  "MissionID": 9,
+  "Mission_Name": "Danuri KPLO",
+  "Objective": "Lunar orbiter for mapping and science",
+  "Mission_Type": "Lunar Exploration",
+  "Start_Date": {
+    "$date": "2022-08-04T00:00:00.000Z"
+  },
+  "Status": "Active",
+  "AgencyID": 10
+},
+{
+  "_id": {
+    "$oid": "6b2678dfd58382c9fe7a34d5"
+  },
+  "MissionID": 10,
+  "Mission_Name": "Luna-25",
+  "Objective": "Lunar lander mission to the south pole",
+  "Mission_Type": "Lunar Exploration",
+  "Start_Date": {
+    "$date": "2023-08-10T00:00:00.000Z"
+  },
+  "Status": "Failed",
+  "AgencyID": 5
+}]

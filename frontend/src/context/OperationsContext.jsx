@@ -1,0 +1,779 @@
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useReducer,
+  useState,
+} from "react";
+
+import { initialState } from "../data/initialData";
+
+import {
+  getAgencies,
+  createAgency,
+  updateAgency,
+  deleteAgency,
+} from "../services/agencyService";
+
+import {
+  getMissions,
+  createMission,
+  updateMission,
+  deleteMission,
+} from "../services/missionService";
+
+const OperationsContext = createContext(null);
+
+/*
+|--------------------------------------------------------------------------
+| Primary Key Configuration
+|--------------------------------------------------------------------------
+*/
+
+const PRIMARY_KEYS = {
+  agencies: "AgencyID",
+  missions: "MissionID",
+  rockets: "RocketID",
+  astronauts: "AstronautID",
+  satellites: "SatelliteID",
+  sites: "SiteID",
+  centers: "CenterID",
+
+  launches: ["MissionID", "Launch_No"],
+  assignments: ["AstronautID", "MissionID"],
+
+  privateCompanies: "CompanyID",
+  universities: "UniversityID",
+  satelliteCustomers: "CustomerID",
+
+  centerContacts: ["CenterID", "Contact_No"],
+  astronautNationalities: ["AstronautID", "Nationality"],
+
+  successfulLaunches: ["MissionID", "Launch_No"],
+  failedLaunches: ["MissionID", "Launch_No"],
+  delayedLaunches: ["MissionID", "Launch_No"],
+
+  pilotAstronauts: "AstronautID",
+  missionSpecialists: "AstronautID",
+  pilotSpecialists: "AstronautID",
+
+  activities: "ActivityID",
+};
+
+/*
+|--------------------------------------------------------------------------
+| ID Generation
+|--------------------------------------------------------------------------
+*/
+
+function nextId(list, key) {
+  return (
+    list.reduce(
+      (max, row) => Math.max(max, Number(row[key]) || 0),
+      0
+    ) + 1
+  );
+}
+
+/*
+|--------------------------------------------------------------------------
+| Record Identity Helpers
+|--------------------------------------------------------------------------
+*/
+
+function getIdentity(collection, row) {
+  const keys = PRIMARY_KEYS[collection];
+
+  if (!keys || !row) return null;
+
+  if (Array.isArray(keys)) {
+    return keys.map((key) => row[key]);
+  }
+
+  return row[keys];
+}
+
+function sameIdentity(collection, first, second) {
+  const firstIdentity = getIdentity(collection, first);
+  const secondIdentity = getIdentity(collection, second);
+
+  if (firstIdentity === null || secondIdentity === null) {
+    return false;
+  }
+
+  if (Array.isArray(firstIdentity)) {
+    return (
+      Array.isArray(secondIdentity) &&
+      firstIdentity.every(
+        (value, index) => value === secondIdentity[index]
+      )
+    );
+  }
+
+  return firstIdentity === secondIdentity;
+}
+
+function matchesId(collection, row, id) {
+  const keys = PRIMARY_KEYS[collection];
+
+  if (!keys || !row || id === undefined || id === null) {
+    return false;
+  }
+
+  if (Array.isArray(keys)) {
+    if (typeof id !== "object") return false;
+
+    return keys.every((key) => row[key] === id[key]);
+  }
+
+  return row[keys] === id;
+}
+
+/*
+|--------------------------------------------------------------------------
+| Activity Log
+|--------------------------------------------------------------------------
+*/
+
+function withActivity(state, message, area) {
+  const activity = {
+    ActivityID: nextId(state.activities, "ActivityID"),
+    Occurred_At: new Date().toISOString(),
+    Message: message,
+    Area: area,
+  };
+
+  return [activity, ...state.activities].slice(0, 40);
+}
+
+/*
+|--------------------------------------------------------------------------
+| Record Preparation
+|--------------------------------------------------------------------------
+*/
+
+function prepareRow(state, collection, row) {
+  const keys = PRIMARY_KEYS[collection];
+
+  if (!keys) {
+    throw new Error(`Unknown collection: ${collection}`);
+  }
+
+  const newRow = { ...row };
+
+  // Composite primary keys must be provided by the form.
+  if (Array.isArray(keys)) {
+    const missingKeys = keys.filter(
+      (key) =>
+        newRow[key] === undefined ||
+        newRow[key] === null ||
+        newRow[key] === ""
+    );
+
+    if (missingKeys.length > 0) {
+      throw new Error(
+        `Missing primary key: ${missingKeys.join(", ")}`
+      );
+    }
+
+    return newRow;
+  }
+
+  // Generate a primary key if it was not supplied.
+  if (
+    newRow[keys] === undefined ||
+    newRow[keys] === null ||
+    newRow[keys] === ""
+  ) {
+    newRow[keys] = nextId(state[collection] || [], keys);
+  }
+
+  return newRow;
+}
+
+/*
+|--------------------------------------------------------------------------
+| Reducer
+|--------------------------------------------------------------------------
+*/
+
+function reducer(state, action) {
+  // Replace selected collections with real API data.
+  if (action.type === "hydrate") {
+    return {
+      ...state,
+      ...action.data,
+    };
+  }
+
+  if (action.type === "insert") {
+    const row = prepareRow(
+      state,
+      action.collection,
+      action.row
+    );
+
+    return {
+      ...state,
+
+      [action.collection]: [
+        ...state[action.collection],
+        row,
+      ],
+
+      activities: withActivity(
+        state,
+        action.message,
+        action.area
+      ),
+    };
+  }
+
+  if (action.type === "update") {
+    return {
+      ...state,
+
+      [action.collection]: state[action.collection].map(
+        (row) =>
+          sameIdentity(
+            action.collection,
+            row,
+            action.row
+          )
+            ? { ...row, ...action.row }
+            : row
+      ),
+
+      activities: withActivity(
+        state,
+        action.message,
+        action.area
+      ),
+    };
+  }
+
+  if (action.type === "remove") {
+    return {
+      ...state,
+
+      [action.collection]: state[action.collection].filter(
+        (row) =>
+          !matchesId(
+            action.collection,
+            row,
+            action.id
+          )
+      ),
+
+      activities: withActivity(
+        state,
+        action.message,
+        action.area
+      ),
+    };
+  }
+
+  return state;
+}
+
+/*
+|--------------------------------------------------------------------------
+| Referential Integrity Checks
+|--------------------------------------------------------------------------
+*/
+
+function blockReason(state, collection, id) {
+  if (collection === "agencies") {
+    const hits = [];
+
+    if (state.missions.some((row) => row.AgencyID === id)) {
+      hits.push("missions");
+    }
+
+    if (state.astronauts.some((row) => row.AgencyID === id)) {
+      hits.push("astronauts");
+    }
+
+    return hits;
+  }
+
+  if (collection === "missions") {
+    const hits = [];
+
+    if (state.launches.some((row) => row.MissionID === id)) {
+      hits.push("launches");
+    }
+
+    if (state.satellites.some((row) => row.MissionID === id)) {
+      hits.push("satellites");
+    }
+
+    if (state.assignments.some((row) => row.MissionID === id)) {
+      hits.push("crew assignments");
+    }
+
+    return hits;
+  }
+
+  if (collection === "astronauts") {
+    const hits = [];
+
+    if (state.assignments.some((row) => row.AstronautID === id)) {
+      hits.push("mission assignments");
+    }
+
+    if (
+      state.astronautNationalities.some(
+        (row) => row.AstronautID === id
+      )
+    ) {
+      hits.push("nationalities");
+    }
+
+    if (
+      state.pilotAstronauts.some(
+        (row) => row.AstronautID === id
+      )
+    ) {
+      hits.push("pilot records");
+    }
+
+    if (
+      state.missionSpecialists.some(
+        (row) => row.AstronautID === id
+      )
+    ) {
+      hits.push("specialist records");
+    }
+
+    if (
+      state.pilotSpecialists.some(
+        (row) => row.AstronautID === id
+      )
+    ) {
+      hits.push("pilot-specialist records");
+    }
+
+    return hits;
+  }
+
+  if (collection === "pilotAstronauts") {
+    return state.pilotSpecialists.some(
+      (row) => row.AstronautID === id
+    )
+      ? ["pilot-specialist records"]
+      : [];
+  }
+
+  if (collection === "missionSpecialists") {
+    return state.pilotSpecialists.some(
+      (row) => row.AstronautID === id
+    )
+      ? ["pilot-specialist records"]
+      : [];
+  }
+
+  if (collection === "rockets") {
+    return state.launches.some(
+      (row) => row.RocketID === id
+    )
+      ? ["launches"]
+      : [];
+  }
+
+  if (collection === "sites") {
+    return state.launches.some(
+      (row) => row.SiteID === id
+    )
+      ? ["launches"]
+      : [];
+  }
+
+  if (collection === "centers") {
+    const hits = [];
+
+    if (state.sites.some((row) => row.CenterID === id)) {
+      hits.push("launch sites");
+    }
+
+    if (
+      state.centerContacts.some(
+        (row) => row.CenterID === id
+      )
+    ) {
+      hits.push("contact numbers");
+    }
+
+    return hits;
+  }
+
+  if (collection === "launches") {
+    const hits = [];
+
+    if (
+      state.successfulLaunches.some(
+        (row) =>
+          row.MissionID === id.MissionID &&
+          row.Launch_No === id.Launch_No
+      )
+    ) {
+      hits.push("successful launch details");
+    }
+
+    if (
+      state.failedLaunches.some(
+        (row) =>
+          row.MissionID === id.MissionID &&
+          row.Launch_No === id.Launch_No
+      )
+    ) {
+      hits.push("failed launch details");
+    }
+
+    if (
+      state.delayedLaunches.some(
+        (row) =>
+          row.MissionID === id.MissionID &&
+          row.Launch_No === id.Launch_No
+      )
+    ) {
+      hits.push("delayed launch details");
+    }
+
+    return hits;
+  }
+
+  if (collection === "privateCompanies") {
+    return state.satelliteCustomers.some(
+      (row) => row.CompanyID === id
+    )
+      ? ["satellite customers"]
+      : [];
+  }
+
+  if (collection === "universities") {
+    return state.satelliteCustomers.some(
+      (row) => row.UniversityID === id
+    )
+      ? ["satellite customers"]
+      : [];
+  }
+
+  if (collection === "satelliteCustomers") {
+    return state.satellites.some(
+      (row) => row.CustomerID === id
+    )
+      ? ["satellites"]
+      : [];
+  }
+
+  return [];
+}
+
+/*
+|--------------------------------------------------------------------------
+| Operations Provider
+|--------------------------------------------------------------------------
+*/
+
+export function OperationsProvider({ children }) {
+  const [state, dispatch] = useReducer(
+    reducer,
+    initialState
+  );
+
+  const [toasts, setToasts] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [apiError, setApiError] = useState(null);
+
+  /*
+  |--------------------------------------------------------------------------
+  | Notifications
+  |--------------------------------------------------------------------------
+  */
+
+  const notify = useCallback((type, message) => {
+    const id = `${Date.now()}-${Math.random()}`;
+
+    setToasts((current) => [
+      ...current,
+      { id, type, message },
+    ]);
+
+    setTimeout(() => {
+      setToasts((current) =>
+        current.filter((toast) => toast.id !== id)
+      );
+    }, 3400);
+  }, []);
+
+  const dismissToast = useCallback((id) => {
+    setToasts((current) =>
+      current.filter((toast) => toast.id !== id)
+    );
+  }, []);
+
+  /*
+  |--------------------------------------------------------------------------
+  | Load Initial Database Data
+  |--------------------------------------------------------------------------
+  */
+
+  useEffect(() => {
+    let cancelled = false;
+
+    async function loadInitialData() {
+      try {
+        setLoading(true);
+
+        const results = await Promise.allSettled([
+          getAgencies(),
+          getMissions(),
+        ]);
+
+        if (cancelled) return;
+
+        const data = {};
+
+        if (results[0].status === "fulfilled") {
+          data.agencies = results[0].value;
+        }
+
+        if (results[1].status === "fulfilled") {
+          data.missions = results[1].value;
+        }
+
+        dispatch({
+          type: "hydrate",
+          data,
+        });
+
+        const errors = results
+          .filter((result) => result.status === "rejected")
+          .map((result) => result.reason.message);
+
+        if (errors.length > 0) {
+          setApiError(errors.join(" | "));
+          notify(
+            "error",
+            "Some database records could not be loaded."
+          );
+        } else {
+          setApiError(null);
+        }
+      } catch (error) {
+        if (!cancelled) {
+          setApiError(error.message);
+          notify(
+            "error",
+            "Unable to load database records."
+          );
+        }
+      } finally {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      }
+    }
+
+    loadInitialData();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [notify]);
+
+  /*
+  |--------------------------------------------------------------------------
+  | Save Record
+  |--------------------------------------------------------------------------
+  */
+
+  const saveRecord = useCallback(
+    async (collection, row, message, area, isEdit) => {
+      try {
+        if (!state[collection]) {
+          throw new Error(
+            `Collection "${collection}" does not exist.`
+          );
+        }
+
+        if (!PRIMARY_KEYS[collection]) {
+          throw new Error(
+            `Primary key configuration missing for "${collection}".`
+          );
+        }
+
+        const preparedRow = isEdit
+          ? row
+          : prepareRow(state, collection, row);
+
+        let savedRow = preparedRow;
+
+        // Agencies: Oracle API.
+        if (collection === "agencies") {
+          savedRow = isEdit
+            ? await updateAgency(
+              preparedRow.AgencyID,
+              preparedRow
+            )
+            : await createAgency(preparedRow);
+        }
+
+        // Missions: Oracle API.
+        else if (collection === "missions") {
+          savedRow = isEdit
+            ? await updateMission(
+              preparedRow.MissionID,
+              preparedRow
+            )
+            : await createMission(preparedRow);
+        }
+
+        // Update local state only after API success.
+        dispatch({
+          type: isEdit ? "update" : "insert",
+          collection,
+          row: savedRow,
+          message,
+          area,
+        });
+
+        notify("success", message);
+
+        return true;
+      } catch (error) {
+        notify(
+          "error",
+          error.message || "Unable to save record."
+        );
+
+        return false;
+      }
+    },
+    [notify, state]
+  );
+
+  /*
+  |--------------------------------------------------------------------------
+  | Remove Record
+  |--------------------------------------------------------------------------
+  */
+
+  const removeRecord = useCallback(
+    async (collection, id, label, area) => {
+      try {
+        if (!state[collection]) {
+          throw new Error(
+            `Collection "${collection}" does not exist.`
+          );
+        }
+
+        const hits = blockReason(
+          state,
+          collection,
+          id
+        );
+
+        if (hits.length > 0) {
+          throw new Error(
+            `${label} is still linked to ${hits.join(", ")}.`
+          );
+        }
+
+        // Agencies: Oracle API.
+        if (collection === "agencies") {
+          await deleteAgency(id);
+        }
+
+        // Missions: Oracle API.
+        else if (collection === "missions") {
+          await deleteMission(id);
+        }
+
+        const message = `${label} deleted.`;
+
+        dispatch({
+          type: "remove",
+          collection,
+          id,
+          message,
+          area,
+        });
+
+        notify("success", message);
+
+        return true;
+      } catch (error) {
+        notify(
+          "error",
+          error.message || "Unable to delete record."
+        );
+
+        return false;
+      }
+    },
+    [notify, state]
+  );
+
+  /*
+  |--------------------------------------------------------------------------
+  | Context Value
+  |--------------------------------------------------------------------------
+  */
+
+  const value = {
+    ...state,
+
+    loading,
+    apiError,
+
+    toasts,
+    dismissToast,
+
+    saveRecord,
+    removeRecord,
+    notify,
+  };
+
+  return (
+    <OperationsContext.Provider value={value}>
+      {children}
+
+      <div className="fixed bottom-4 right-4 z-[70] flex w-[min(100%-2rem,22rem)] flex-col gap-2">
+        {toasts.map((toast) => (
+          <button
+            key={toast.id}
+            type="button"
+            onClick={() => dismissToast(toast.id)}
+            className={`rounded-lg border px-4 py-3 text-left text-sm shadow-sm ${toast.type === "error"
+                ? "border-rose-200 bg-rose-50 text-rose-800"
+                : "border-emerald-200 bg-white text-slate-800"
+              }`}
+          >
+            {toast.message}
+          </button>
+        ))}
+      </div>
+    </OperationsContext.Provider>
+  );
+}
+
+/*
+|--------------------------------------------------------------------------
+| Custom Hook
+|--------------------------------------------------------------------------
+*/
+
+export function useOperations() {
+  const context = useContext(OperationsContext);
+
+  if (!context) {
+    throw new Error(
+      "useOperations must be used within OperationsProvider"
+    );
+  }
+
+  return context;
+}

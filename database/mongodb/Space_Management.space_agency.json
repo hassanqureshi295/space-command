@@ -1,0 +1,90 @@
+[{
+  "_id": {
+    "$oid": "6b2678f4d58382c9fe7a34ea"
+  },
+  "AgencyID": 1,
+  "Agency_Name": "NASA",
+  "Country": "USA",
+  "Founded_Year": 1958
+},
+{
+  "_id": {
+    "$oid": "6b2678f4d58382c9fe7a34eb"
+  },
+  "AgencyID": 2,
+  "Agency_Name": "European Space Agency",
+  "Country": "France",
+  "Founded_Year": 1975
+},
+{
+  "_id": {
+    "$oid": "6b2678f4d58382c9fe7a34ec"
+  },
+  "AgencyID": 3,
+  "Agency_Name": "ISRO",
+  "Country": "India",
+  "Founded_Year": 1969
+},
+{
+  "_id": {
+    "$oid": "6b2678f4d58382c9fe7a34ed"
+  },
+  "AgencyID": 4,
+  "Agency_Name": "JAXA",
+  "Country": "Japan",
+  "Founded_Year": 2003
+},
+{
+  "_id": {
+    "$oid": "6b2678f4d58382c9fe7a34ee"
+  },
+  "AgencyID": 5,
+  "Agency_Name": "Roscosmos",
+  "Country": "Russia",
+  "Founded_Year": 1992
+},
+{
+  "_id": {
+    "$oid": "6b2678f4d58382c9fe7a34ef"
+  },
+  "AgencyID": 6,
+  "Agency_Name": "CNSA",
+  "Country": "China",
+  "Founded_Year": 1993
+},
+{
+  "_id": {
+    "$oid": "6b2678f4d58382c9fe7a34f0"
+  },
+  "AgencyID": 7,
+  "Agency_Name": "SUPARCO",
+  "Country": "Pakistan",
+  "Founded_Year": 1961
+},
+{
+  "_id": {
+    "$oid": "6b2678f4d58382c9fe7a34f1"
+  },
+  "AgencyID": 8,
+  "Agency_Name": "UAE Space Agency",
+  "Country": "UAE",
+  "Founded_Year": 2014
+},
+{
+  "_id": {
+    "$oid": "6b2678f4d58382c9fe7a34f2"
+  },
+  "AgencyID": 9,
+  "Agency_Name": "Canadian Space Agency",
+  "Country": "Canada",
+  "Founded_Year": 1989
+},
+{
+  "_id": {
+    "$oid": "6b2678f4d58382c9fe7a34f3"
+  },
+  "AgencyID": 10,
+  "Agency_Name": "KARI",
+  "Country": "South Korea",
+  "Founded_Year": 1989
+}]
