@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useReducer,
+  useRef,
   useState,
 } from "react";
 
@@ -284,18 +285,10 @@ function reducer(state, action) {
 */
 
 function blockReason(state, collection, id) {
+  // Agencies are checked by the database (it knows about every linked
+  // mission and astronaut and returns a clear message).
   if (collection === "agencies") {
-    const hits = [];
-
-    if (state.missions.some((row) => row.AgencyID === id)) {
-      hits.push("missions");
-    }
-
-    if (state.astronauts.some((row) => row.AgencyID === id)) {
-      hits.push("astronauts");
-    }
-
-    return hits;
+    return [];
   }
 
   if (collection === "missions") {
@@ -478,14 +471,19 @@ function blockReason(state, collection, id) {
 */
 
 export function OperationsProvider({ children }) {
+  // Agencies and missions come from the database, so they start empty
+  // instead of showing dummy rows if the API is unreachable.
   const [state, dispatch] = useReducer(
     reducer,
-    initialState
+    initialState,
+    (initial) => ({ ...initial, agencies: [], missions: [] })
   );
 
   const [toasts, setToasts] = useState([]);
   const [loading, setLoading] = useState(true);
   const [apiError, setApiError] = useState(null);
+  const [loadErrors, setLoadErrors] = useState({});
+  const requestId = useRef(0);
 
   /*
   |--------------------------------------------------------------------------
@@ -520,69 +518,57 @@ export function OperationsProvider({ children }) {
   |--------------------------------------------------------------------------
   */
 
-  useEffect(() => {
-    let cancelled = false;
+  const loadData = useCallback(async () => {
+    const id = ++requestId.current;
 
-    async function loadInitialData() {
-      try {
-        setLoading(true);
+    setLoading(true);
 
-        const results = await Promise.allSettled([
-          getAgencies(),
-          getMissions(),
-        ]);
+    const results = await Promise.allSettled([
+      getAgencies(),
+      getMissions(),
+    ]);
 
-        if (cancelled) return;
+    // A newer request (or an unmount) made this one outdated.
+    if (id !== requestId.current) return;
 
-        const data = {};
+    const data = {};
+    const errors = {};
 
-        if (results[0].status === "fulfilled") {
-          data.agencies = results[0].value;
-        }
-
-        if (results[1].status === "fulfilled") {
-          data.missions = results[1].value;
-        }
-
-        dispatch({
-          type: "hydrate",
-          data,
-        });
-
-        const errors = results
-          .filter((result) => result.status === "rejected")
-          .map((result) => result.reason.message);
-
-        if (errors.length > 0) {
-          setApiError(errors.join(" | "));
-          notify(
-            "error",
-            "Some database records could not be loaded."
-          );
-        } else {
-          setApiError(null);
-        }
-      } catch (error) {
-        if (!cancelled) {
-          setApiError(error.message);
-          notify(
-            "error",
-            "Unable to load database records."
-          );
-        }
-      } finally {
-        if (!cancelled) {
-          setLoading(false);
-        }
-      }
+    if (results[0].status === "fulfilled") {
+      data.agencies = results[0].value;
+    } else {
+      errors.agencies =
+        results[0].reason?.message || "Unable to load agencies.";
     }
 
-    loadInitialData();
+    if (results[1].status === "fulfilled") {
+      data.missions = results[1].value;
+    } else {
+      errors.missions =
+        results[1].reason?.message || "Unable to load missions.";
+    }
+
+    dispatch({ type: "hydrate", data });
+
+    const messages = Object.values(errors);
+
+    setLoadErrors(errors);
+    setApiError(messages.length ? messages.join(" | ") : null);
+
+    if (messages.length) {
+      notify("error", "Some database records could not be loaded.");
+    }
+
+    setLoading(false);
+  }, [notify]);
+
+  useEffect(() => {
+    loadData();
 
     return () => {
-      cancelled = true;
+      requestId.current += 1;
     };
-  }, [notify]);
+  }, [loadData]);
 
   /*
   |--------------------------------------------------------------------------
@@ -728,6 +714,8 @@ export function OperationsProvider({ children }) {
 
     loading,
     apiError,
+    loadErrors,
+    reload: loadData,
 
     toasts,
     dismissToast,
@@ -748,8 +736,8 @@ export function OperationsProvider({ children }) {
             type="button"
             onClick={() => dismissToast(toast.id)}
             className={`rounded-lg border px-4 py-3 text-left text-sm shadow-sm ${toast.type === "error"
-                ? "border-rose-200 bg-rose-50 text-rose-800"
-                : "border-emerald-200 bg-white text-slate-800"
+              ? "border-rose-200 bg-rose-50 text-rose-800"
+              : "border-emerald-200 bg-white text-slate-800"
               }`}
           >
             {toast.message}

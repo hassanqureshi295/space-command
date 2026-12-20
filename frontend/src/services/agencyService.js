@@ -10,13 +10,13 @@ const BASE_URL = "/api/agencies/";
 
 // Get all agencies
 export const getAgencies = (params = {}) => {
-    const query = new URLSearchParams(params).toString();
+    // The backend pages results; ask for everything by default.
+    const query = new URLSearchParams({
+        limit: 1000,
+        ...params,
+    }).toString();
 
-    const endpoint = query
-        ? `${BASE_URL}?${query}`
-        : BASE_URL;
-
-    return apiGet(endpoint);
+    return apiGet(`${BASE_URL}?${query}`);
 };
 
 

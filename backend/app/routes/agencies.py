@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
 from typing import Optional
-from app.utils.oracle_helpers import rows_to_dicts
+from app.utils.oracle_helpers import fetch_one, rows_to_dicts
 
 import oracledb
 
@@ -13,7 +13,7 @@ from app.schemas.agency import (
 
 
 router = APIRouter(
-    prefix="/agencies",
+    prefix="/api/agencies",
     tags=["Space Agencies"]
 )
 
@@ -62,6 +62,37 @@ def get_agency_or_404(connection, agency_id: int):
         cursor.close()
 
 
+def get_agency_dependencies(connection, agency_id: int):
+    """Count the records that still reference this agency."""
+
+    missions = fetch_one(
+        connection,
+        "SELECT COUNT(*) AS TOTAL FROM MISSION WHERE AgencyID = :agency_id",
+        {"agency_id": agency_id},
+    )
+
+    astronauts = fetch_one(
+        connection,
+        "SELECT COUNT(*) AS TOTAL FROM ASTRONAUT WHERE AgencyID = :agency_id",
+        {"agency_id": agency_id},
+    )
+
+    return {
+        "mission": missions["Total"] if missions else 0,
+        "astronaut": astronauts["Total"] if astronauts else 0,
+    }
+
+
+def describe_dependencies(dependencies: dict) -> str:
+    parts = [
+        f"{count} {name}{'' if count == 1 else 's'}"
+        for name, count in dependencies.items()
+        if count
+    ]
+
+    return " and ".join(parts)
+
+
 def handle_oracle_error(error):
     error_message = str(error)
 
@@ -104,7 +135,7 @@ def get_agencies(
     search: Optional[str] = Query(default=None),
     country: Optional[str] = Query(default=None),
     skip: int = Query(default=0, ge=0),
-    limit: int = Query(default=10, ge=1, le=100),
+    limit: int = Query(default=1000, ge=1, le=1000),
     connection=Depends(get_oracle_connection)
 ):
 
@@ -319,10 +350,25 @@ def delete_agency(
     connection=Depends(get_oracle_connection)
 ):
 
-    get_agency_or_404(
+    agency = get_agency_or_404(
         connection,
         agency_id
     )
+
+    dependencies = get_agency_dependencies(
+        connection,
+        agency_id
+    )
+
+    if any(dependencies.values()):
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"{agency['Agency_Name']} is still linked to "
+                f"{describe_dependencies(dependencies)}. "
+                "Reassign or delete them first."
+            )
+        )
 
     cursor = connection.cursor()
 
